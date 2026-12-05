@@ -39,13 +39,33 @@ def sync_supabase_user(user_data):
     need a manual flip. Superusers are left alone — they may not have an
     admin_users row.
     """
-    user, _ = User.objects.get_or_create(
-        id=user_data.id,
-        defaults={
-            'email': user_data.email,
-            'username': user_data.email,
-        },
-    )
+    # Primary path: the Django mirror row is keyed by the Supabase user id.
+    try:
+        user = User.objects.get(id=user_data.id)
+    except User.DoesNotExist:
+        # No row under this Supabase id. A legacy Django row may already own this
+        # email under a *different* id (e.g. one created by the old native
+        # register endpoint before the Supabase migration). Reconcile by email
+        # instead of letting the unique-email constraint raise IntegrityError
+        # (which surfaced to users as "This account conflicts with an existing
+        # user record. Please contact support." — a hard login block).
+        #
+        # Guard the match: only fall back when the Supabase user actually has an
+        # email (otherwise `email__iexact=None` could match an unrelated
+        # null-email row), and order deterministically so a hypothetical
+        # duplicate-email pair always resolves to the same (oldest) account.
+        email = (user_data.email or '').strip()
+        user = (
+            User.objects.filter(email__iexact=email).order_by('date_joined').first()
+            if email
+            else None
+        )
+        if user is None:
+            user = User.objects.create(
+                id=user_data.id,
+                email=user_data.email,
+                username=user_data.email,
+            )
 
     if not user.is_superuser:
         from admin_api.models import AdminUser
