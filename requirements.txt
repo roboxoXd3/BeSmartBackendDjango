@@ -22,7 +22,11 @@ openai>=1.0.0
 structlog>=24.1.0
 django-prometheus>=2.3.1
 python-logging-loki>=0.3.1
-opentelemetry-api>=1.24.0
-opentelemetry-sdk>=1.24.0
-opentelemetry-instrumentation-django>=0.45b0
-opentelemetry-exporter-otlp-proto-http>=1.24.0
+# Pin below 1.46: OTel SDK 1.46.0 removed LoggingHandler from
+# opentelemetry.sdk._logs, which broke the OTLP log handler at boot. Keep the
+# SDK on the 1.2x–1.45 line (bridge handler present) until the handler code is
+# migrated to the new API. (build_otlp_handler is also fail-safe regardless.)
+opentelemetry-api>=1.24.0,<1.46
+opentelemetry-sdk>=1.24.0,<1.46
+opentelemetry-instrumentation-django>=0.45b0,<0.67b0
+opentelemetry-exporter-otlp-proto-http>=1.24.0,<1.46
