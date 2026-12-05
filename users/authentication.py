@@ -49,7 +49,17 @@ def sync_supabase_user(user_data):
         # instead of letting the unique-email constraint raise IntegrityError
         # (which surfaced to users as "This account conflicts with an existing
         # user record. Please contact support." — a hard login block).
-        user = User.objects.filter(email__iexact=user_data.email).first()
+        #
+        # Guard the match: only fall back when the Supabase user actually has an
+        # email (otherwise `email__iexact=None` could match an unrelated
+        # null-email row), and order deterministically so a hypothetical
+        # duplicate-email pair always resolves to the same (oldest) account.
+        email = (user_data.email or '').strip()
+        user = (
+            User.objects.filter(email__iexact=email).order_by('date_joined').first()
+            if email
+            else None
+        )
         if user is None:
             user = User.objects.create(
                 id=user_data.id,
