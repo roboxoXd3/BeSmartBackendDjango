@@ -298,6 +298,40 @@ class VerifyPaymentView(views.APIView):
 from .services.squad_service import SquadPaymentService
 from decimal import Decimal
 
+def _save_card_from_webhook(user, token_id, body):
+    """
+    Save the card Squad tokenised during a checkout as one of the user's
+    payment methods, so it can be charged again (ChargeTokenView).
+    payment_methods requires holder/number/type/expiry columns: they're filled
+    from Squad's payment_information where present, and only the last four
+    digits of the card number are ever stored. Never raises: the order is
+    already marked paid by the time this runs, and a card-save problem must
+    not turn the webhook into a 500 (Squad would retry it).
+    """
+    from django.db import transaction
+    from .models import PaymentMethod
+    try:
+        if PaymentMethod.objects.filter(user=user, squad_token=token_id).exists():
+            return
+        info = body.get('payment_information') or {}
+        digits = ''.join(ch for ch in str(info.get('pan') or info.get('card_number') or info.get('last4') or '') if ch.isdigit())
+        holder = (body.get('customer_name') or info.get('card_holder_name') or user.get_full_name() or user.email or 'Card holder')
+        with transaction.atomic():  # savepoint: a failure can't poison the webhook's transaction
+            PaymentMethod.objects.create(
+                user=user,
+                squad_token=token_id,
+                card_holder_name=str(holder)[:255],
+                card_number=f"**** {digits[-4:]}" if digits else "****",
+                card_type=str(info.get('card_type') or info.get('payment_type') or 'card'),
+                expiry_month=str(info.get('expiry_month') or info.get('card_expiry_month') or ''),
+                expiry_year=str(info.get('expiry_year') or info.get('card_expiry_year') or ''),
+                is_default=not PaymentMethod.objects.filter(user=user, is_default=True).exists(),
+            )
+        logger.info("payment_card_saved", user_id=str(user.id))
+    except Exception as exc:
+        logger.error("payment_card_save_failed", user_id=str(user.id), error=str(exc))
+
+
 class PaymentWebhookView(views.APIView):
     permission_classes = [permissions.AllowAny]
 
@@ -361,17 +395,7 @@ class PaymentWebhookView(views.APIView):
                         order.save()
 
                     if token_id:
-                        # Save token to user's payment methods
-                        from .models import PaymentMethod
-                        PaymentMethod.objects.get_or_create(
-                            user=order.user,
-                            squad_token=token_id,
-                            defaults={
-                                'provider': 'squad',
-                                'payment_type': 'card',
-                                'is_default': not PaymentMethod.objects.filter(user=order.user, is_default=True).exists()
-                            }
-                        )
+                        _save_card_from_webhook(order.user, token_id, body)
                     payment_attempts_total.labels(operation="webhook_charge", status="success").inc()
                 except Order.DoesNotExist:
                     # A charge_successful webhook for a transaction_ref we have no
