@@ -19,12 +19,12 @@ class UserSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'is_active', 'date_joined']
 
 class RegisterSerializer(serializers.Serializer):
-    email = serializers.EmailField(help_text="Email to register in Supabase Auth.")
-    password = serializers.CharField(write_only=True, help_text="Password (Supabase password rules apply, min 6 characters by default).")
+    email = serializers.EmailField(help_text="Email of the new account.")
+    password = serializers.CharField(write_only=True, help_text="Password (min 8 characters, not too common).")
     full_name = serializers.CharField(required=False, allow_blank=True, help_text="Stored on the user's profile.")
     first_name = serializers.CharField(required=False, allow_blank=True, help_text="Legacy alias used as full_name when full_name is not sent.")
     phone_number = serializers.CharField(required=False, allow_blank=True, help_text="Stored on the user's profile.")
-    redirect_to = serializers.URLField(required=False, help_text="Where the email-confirmation link should send the user. Must be in Supabase's allowed redirect URLs; defaults to the Supabase Site URL.")
+    redirect_to = serializers.URLField(required=False, help_text="Ignored (kept for older clients).")
 
 class RegisterResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
@@ -40,8 +40,8 @@ class MessageSerializer(serializers.Serializer):
     message = serializers.CharField()
 
 class LoginSerializer(serializers.Serializer):
-    email = serializers.EmailField(help_text="Email of the Supabase Auth user.")
-    password = serializers.CharField(write_only=True, help_text="Supabase Auth password.")
+    email = serializers.EmailField(help_text="Account email.")
+    password = serializers.CharField(write_only=True, help_text="Account password.")
 
 class TokenRefreshSerializer(serializers.Serializer):
     refresh_token = serializers.CharField(required=False, allow_blank=True, allow_null=True, help_text="Supabase refresh_token returned by any login endpoint.")
@@ -82,25 +82,27 @@ class AdminLoginResponseSerializer(AuthTokensSerializer):
     message = serializers.CharField()
     user = AdminLoginUserSerializer()
 
-class RequestOTPSerializer(serializers.Serializer):
-    email = serializers.EmailField(help_text="Email to send a one-time login code to.")
-    purpose = serializers.ChoiceField(
-        choices=["login", "signup"], required=False, default="login",
-        help_text="`login` for existing users, `signup` for new. Both issue a code; the account is created on first successful verify.",
-    )
+class SignupStartSerializer(serializers.Serializer):
+    email = serializers.EmailField(help_text="Email for the new account. A 6-digit code is sent here.")
+    password = serializers.CharField(write_only=True, help_text="Password for the new account (min 8 characters, not too common).")
+    full_name = serializers.CharField(max_length=255, help_text="Stored on the profile.")
+    phone_number = serializers.CharField(required=False, allow_blank=True, max_length=32)
 
-class VerifyOTPSerializer(serializers.Serializer):
+class EmailCodeSerializer(serializers.Serializer):
     email = serializers.EmailField(help_text="Same email the code was sent to.")
     code = serializers.CharField(min_length=4, max_length=8, help_text="The numeric code from the email.")
-    role = serializers.ChoiceField(
-        choices=["customer", "vendor", "admin"], required=False, default="customer",
-        help_text="`admin` requires an active admin_users row for this email; otherwise 403 and no tokens are issued.",
-    )
 
-class OTPRequestResponseSerializer(serializers.Serializer):
+class PasswordResetConfirmSerializer(EmailCodeSerializer):
+    password = serializers.CharField(write_only=True, help_text="The new password.")
+
+class OTPSentResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
 
-class OTPVerifyResponseSerializer(AuthTokensSerializer):
+class AdminLoginStartResponseSerializer(serializers.Serializer):
+    otp_required = serializers.BooleanField(help_text="Always true: finish at /admin-login/verify/ with the emailed code.")
+    message = serializers.CharField()
+
+class TokensWithUserSerializer(AuthTokensSerializer):
     access = serializers.CharField(help_text="Alias of access_token (kept for older clients).")
     refresh = serializers.CharField(help_text="Alias of refresh_token (kept for older clients).")
     message = serializers.CharField()
@@ -114,19 +116,19 @@ class LogoutSerializer(serializers.Serializer):
         choices=["local", "global", "others"], required=False, default="local",
         help_text="`local` ends only this session, `global` ends every session of the user, `others` ends every session except this one.",
     )
-    refresh = serializers.CharField(required=False, help_text="Ignored. Accepted for backwards compatibility.")
+    refresh = serializers.CharField(required=False, help_text="The refresh token to revoke. Send it so the session can't be refreshed again.")
+    refresh_token = serializers.CharField(required=False, help_text="Alias of refresh.")
 
 class PasswordResetSerializer(serializers.Serializer):
-    email = serializers.EmailField(help_text="Email of the account to reset.")
-    redirect_to = serializers.CharField(required=False, allow_blank=True, help_text="Page the reset link opens (your 'set new password' screen). Must be in Supabase's allowed redirect URLs; defaults to the Supabase Site URL.")
+    email = serializers.EmailField(help_text="Email of the account to reset. A 6-digit code is sent if it exists.")
+    redirect_to = serializers.CharField(required=False, allow_blank=True, help_text="Ignored (kept for older clients).")
 
 class PasswordChangeSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, help_text="The new password.")
-    current_password = serializers.CharField(write_only=True, required=False, help_text="Optional. When sent, it is verified before the password is changed. Omit it in the reset-password flow, where the user doesn't know it.")
+    current_password = serializers.CharField(write_only=True, help_text="The current password. (Forgot it? Use /password/reset/ + /password/reset/confirm/.)")
 
 class AccountDeleteSerializer(serializers.Serializer):
-    code = serializers.CharField(required=False, help_text="Email OTP code (request one via /request-otp/ first). Preferred.")
-    password = serializers.CharField(write_only=True, required=False, help_text="Legacy: the user's Supabase password (only during the migration).")
+    password = serializers.CharField(write_only=True, help_text="The user's current password, to confirm.")
 
 class ProfilePhotoUploadSerializer(serializers.Serializer):
     file = serializers.ImageField(help_text="The profile photo image file to upload.")

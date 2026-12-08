@@ -1,9 +1,14 @@
 """
-Django-native email-OTP authentication service.
+Django-native authentication service (replaces Supabase Auth).
 
-Replaces Supabase Auth: Django generates a short numeric code, stores only its
-salted hash with an expiry, verifies it in constant time, and on success issues
-a Django-signed JWT (simplejwt). Resend delivers the email (SMTP, see settings).
+Sign-in is email + password, checked by Django. Email one-time codes (only the
+salted hash is stored, verified in constant time, Resend-delivered) are used
+for: verifying the email at signup, forgot-password, and the second step of
+admin sign-in. On success Django issues its own JWT pair (simplejwt).
+
+Passwords of pre-migration accounts are the bcrypt hashes in Supabase's
+auth.users (copied with the data). They are imported on first sign-in, so
+existing customers keep their current password.
 """
 import hashlib
 import hmac
@@ -51,18 +56,28 @@ def can_request(email: str):
     return True, None
 
 
-def generate_and_send(email: str, purpose: str = "login") -> None:
-    """Create an OTP row (hash only) and email the plaintext code via Resend."""
+EMAIL_SUBJECTS = {
+    "signup": "Verify your Be Smart account",
+    "reset": "Reset your Be Smart password",
+    "admin_login": "Your Be Smart admin sign-in code",
+}
+
+
+def generate_and_send(email: str, purpose: str, payload: dict | None = None) -> None:
+    """Create an OTP row (hash only) for one purpose and email the plaintext code."""
     email = _norm(email)
     code = "".join(secrets.choice("0123456789") for _ in range(CODE_LENGTH))
+    # A new code replaces any outstanding code of the same purpose.
+    EmailOTP.objects.filter(email=email, purpose=purpose, consumed=False).update(consumed=True)
     EmailOTP.objects.create(
         email=email,
         code_hash=_hash_code(email, code),
         purpose=purpose,
+        payload=payload,
         expires_at=timezone.now() + timedelta(minutes=EXP_MINUTES),
     )
     send_mail(
-        subject="Your Be Smart verification code",
+        subject=EMAIL_SUBJECTS.get(purpose, "Your Be Smart verification code"),
         message=f"Your Be Smart verification code is {code}. It expires in {EXP_MINUTES} minutes.",
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[email],
@@ -75,26 +90,28 @@ def generate_and_send(email: str, purpose: str = "login") -> None:
     )
 
 
-def verify(email: str, code: str):
-    """(ok, message). Consumes the OTP on success; counts attempts; constant-time."""
+def verify(email: str, code: str, purpose: str):
+    """
+    (otp_row | None, message). Only a code issued for `purpose` is accepted.
+    Consumes the code on success; counts attempts; constant-time compare.
+    """
     email = _norm(email)
     now = timezone.now()
     otp = (
-        EmailOTP.objects.filter(email=email, consumed=False, expires_at__gte=now)
+        EmailOTP.objects.filter(email=email, purpose=purpose, consumed=False, expires_at__gte=now)
         .order_by("-created_at")
         .first()
     )
     if otp is None:
-        return False, "Invalid or expired code."
+        return None, "Invalid or expired code."
     if otp.attempts >= MAX_ATTEMPTS:
-        return False, "Too many incorrect attempts. Please request a new code."
+        return None, "Too many incorrect attempts. Please request a new code."
     otp.attempts += 1
     otp.save(update_fields=["attempts"])
     if hmac.compare_digest(otp.code_hash, _hash_code(email, code or "")):
-        # Burn this code and any other outstanding codes for the address.
-        EmailOTP.objects.filter(email=email, consumed=False).update(consumed=True)
-        return True, None
-    return False, "Invalid or expired code."
+        EmailOTP.objects.filter(email=email, purpose=purpose, consumed=False).update(consumed=True)
+        return otp, None
+    return None, "Invalid or expired code."
 
 
 def legacy_auth_user(email: str):
@@ -119,8 +136,74 @@ def legacy_auth_user(email: str):
         return None
 
 
+def legacy_password_hash(email: str):
+    """
+    bcrypt hash of the confirmed pre-migration Supabase account for this email
+    (auth.users.encrypted_password), or None. Unconfirmed Supabase sign-ups are
+    ignored: they never proved they own the address.
+    """
+    from django.db import DatabaseError, connection, transaction
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT encrypted_password FROM auth.users WHERE lower(email) = lower(%s) "
+                    "AND email_confirmed_at IS NOT NULL ORDER BY created_at LIMIT 1",
+                    [_norm(email)],
+                )
+                row = cur.fetchone()
+    except DatabaseError:
+        return None
+    if row and row[0] and str(row[0]).startswith("$2"):
+        return str(row[0])
+    return None
+
+
+def find_user(email: str):
+    return User.objects.filter(email__iexact=_norm(email)).order_by("date_joined").first()
+
+
+def has_password(user) -> bool:
+    """A real password is set. An empty string (rows created by the Supabase
+    sync) counts as none, even though Django calls it "usable"."""
+    return bool(user.password) and user.has_usable_password()
+
+
+def authenticate_password(email: str, password: str):
+    """
+    The user for this email + password, or None. A Django user with no usable
+    password yet (pre-migration account, or one created by an earlier
+    passwordless build) is checked against its Supabase bcrypt hash; on a match
+    the hash is stored on the user and upgraded to PBKDF2 by check_password().
+    Inactive users are returned too — the caller decides (403 vs 401).
+    """
+    email = _norm(email)
+    if not email or not password:
+        return None
+    user = find_user(email)
+    if user is not None and has_password(user):
+        return user if user.check_password(password) else None
+
+    legacy_hash = legacy_password_hash(email)
+    if not legacy_hash:
+        return None
+    import bcrypt
+    try:
+        if not bcrypt.checkpw(password.encode(), legacy_hash.encode()):
+            return None
+    except ValueError:
+        return None
+    if user is None:
+        user = get_or_create_user(email)
+    user.set_password(password)  # store as PBKDF2 straight away
+    user.save(update_fields=["password"])
+    logger.info("legacy_password_imported", user_id=str(user.id))
+    return user
+
+
 def get_or_create_user(email: str):
-    """Resolve the Django user for an email, creating a passwordless one if new."""
+    """Resolve the Django user for an email, creating one (no password yet) if new."""
     email = _norm(email)
     user = User.objects.filter(email__iexact=email).order_by("date_joined").first()
     if user is None:
@@ -197,8 +280,8 @@ def refresh_django_tokens(refresh_str: str):
     """
     from rest_framework.exceptions import ValidationError
     from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
-    from rest_framework_simplejwt.serializers import TokenRefreshSerializer as JWTRefreshSerializer
     from rest_framework_simplejwt.tokens import AccessToken
+    from .jwt import CappedTokenRefreshSerializer as JWTRefreshSerializer
 
     ser = JWTRefreshSerializer(data={"refresh": refresh_str})
     try:
@@ -213,29 +296,41 @@ def refresh_django_tokens(refresh_str: str):
     if not User.objects.filter(id=user_id, is_active=True).exists():
         return {"error": "This account has been disabled."}, 403
 
-    now = timezone.now()
+    exp = int(access["exp"])
     return {
         "access_token": access_str,
         "refresh_token": new_refresh,
         "token_type": "bearer",
-        "expires_in": int(access.lifetime.total_seconds()),
-        "expires_at": int((now + access.lifetime).timestamp()),
+        "expires_in": max(0, exp - int(timezone.now().timestamp())),
+        "expires_at": exp,
         "access": access_str,
         "refresh": new_refresh,
     }, 200
 
 
-def issue_tokens(user) -> dict:
-    """Mint a Django simplejwt access+refresh pair in the app's standard shape."""
+def issue_tokens(user, absolute_days: int | None = None) -> dict:
+    """
+    Mint a Django simplejwt access+refresh pair in the app's standard shape.
+    `absolute_days` caps the whole session (used for admins): the refresh token
+    carries `abs_exp`, which users.jwt.CappedTokenRefreshSerializer enforces on
+    every rotation, so the session can't outlive it.
+    """
     refresh = RefreshToken.for_user(user)
+    if absolute_days:
+        abs_exp = int((timezone.now() + timedelta(days=absolute_days)).timestamp())
+        refresh["abs_exp"] = abs_exp
+        if int(refresh["exp"]) > abs_exp:
+            refresh["exp"] = abs_exp
     access = refresh.access_token
-    now = timezone.now()
+    if absolute_days and int(access["exp"]) > int(refresh["abs_exp"]):
+        access["exp"] = int(refresh["abs_exp"])
+    exp = int(access["exp"])
     return {
         "access_token": str(access),
         "refresh_token": str(refresh),
         "token_type": "bearer",
-        "expires_in": int(access.lifetime.total_seconds()),
-        "expires_at": int((now + access.lifetime).timestamp()),
+        "expires_in": max(0, exp - int(timezone.now().timestamp())),
+        "expires_at": exp,
         # aliases kept for older clients / parity with TokenRefreshView
         "access": str(access),
         "refresh": str(refresh),

@@ -147,6 +147,7 @@ AUTH_PASSWORD_VALIDATORS = [
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
+        'OPTIONS': {'min_length': 8},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.CommonPasswordValidator',
@@ -253,7 +254,24 @@ SIMPLE_JWT = {
     'REFRESH_TOKEN_LIFETIME': timedelta(days=60),
     'ROTATE_REFRESH_TOKENS': True,
     'BLACKLIST_AFTER_ROTATION': True,
+    # Enforces the absolute `abs_exp` cap carried by admin sessions (30 days).
+    'TOKEN_REFRESH_SERIALIZER': 'users.jwt.CappedTokenRefreshSerializer',
 }
+
+# Admin panel: password + email OTP at sign-in, then the session lasts this long
+# on that device (no OTP on every visit). Logging out ends it early.
+ADMIN_SESSION_DAYS = int(os.getenv('ADMIN_SESSION_DAYS', '30'))
+
+# PBKDF2 for new/updated passwords. BCrypt verifies passwords imported from
+# Supabase auth.users ($2a$ hashes); they are re-hashed to PBKDF2 on first login.
+PASSWORD_HASHERS = [
+    'django.contrib.auth.hashers.PBKDF2PasswordHasher',
+    'django.contrib.auth.hashers.PBKDF2SHA1PasswordHasher',
+    'django.contrib.auth.hashers.Argon2PasswordHasher',
+    'django.contrib.auth.hashers.BCryptSHA256PasswordHasher',
+    'django.contrib.auth.hashers.BCryptPasswordHasher',
+    'django.contrib.auth.hashers.ScryptPasswordHasher',
+]
 
 # Email (Resend via SMTP) — used by Django-native OTP auth. See .env.
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.smtp.EmailBackend')

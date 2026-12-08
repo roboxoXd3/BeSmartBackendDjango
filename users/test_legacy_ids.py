@@ -1,4 +1,4 @@
-"""Returning Supabase customers must keep their original id after the OTP migration."""
+"""Backfill: Django users are created with the original Supabase ids (sign-in tests: test_auth.py)."""
 import re
 import uuid
 from io import StringIO
@@ -30,27 +30,6 @@ class LegacyIdTests(TestCase):
         with connection.cursor() as cur:
             cur.execute("INSERT INTO auth.users (id, email, created_at) VALUES (%s, %s, now() - interval '200 days')", [uid, email])
         return uid
-
-    def _login(self, email):
-        self.client.post(reverse("auth_request_otp"), {"email": email}, format="json")
-        code = CODE_RE.search(mail.outbox[-1].body).group(1)
-        mail.outbox = []
-        return self.client.post(reverse("auth_verify_otp"), {"email": email, "code": code}, format="json")
-
-    def test_returning_supabase_user_keeps_original_id(self):
-        legacy_id = self._auth_user("Returning@Example.com")
-        r = self._login("returning@example.com")
-        self.assertEqual(r.status_code, 200, r.content)
-        self.assertEqual(r.json()["user"]["id"], str(legacy_id))
-        u = User.objects.get(id=legacy_id)
-        self.assertEqual(u.email, "returning@example.com")
-        self.assertLess(u.date_joined.year * 1000 + u.date_joined.timetuple().tm_yday,
-                        __import__("datetime").date.today().year * 1000 + __import__("datetime").date.today().timetuple().tm_yday)
-
-    def test_brand_new_email_gets_fresh_id(self):
-        r = self._login("brandnew@example.com")
-        self.assertEqual(r.status_code, 200)
-        self.assertTrue(User.objects.filter(email="brandnew@example.com").exists())
 
     def test_backfill_dry_run_writes_nothing(self):
         self._auth_user("a@example.com")

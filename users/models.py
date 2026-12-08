@@ -17,13 +17,23 @@ class User(AbstractUser):
         return self.email
 
 class EmailOTP(models.Model):
-    """A one-time email login code. Only the salted hash is stored."""
-    PURPOSE_CHOICES = (('login', 'login'), ('signup', 'signup'))
+    """
+    A one-time email code. Only the salted hash is stored. `purpose` scopes a
+    code to one flow (a signup code can't reset a password, etc.); `payload`
+    holds a pending signup's details (password already hashed) until verified.
+    """
+    PURPOSE_CHOICES = (
+        ('login', 'login'),              # legacy passwordless login (no longer issued)
+        ('signup', 'signup'),            # verify email before the account is created
+        ('reset', 'reset'),              # forgot password
+        ('admin_login', 'admin_login'),  # second step of admin sign-in
+    )
 
     id = models.BigAutoField(primary_key=True)
     email = models.EmailField(db_index=True)
     code_hash = models.CharField(max_length=128)
     purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, default='login')
+    payload = models.JSONField(null=True, blank=True)
     attempts = models.PositiveSmallIntegerField(default=0)
     consumed = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)

@@ -8,14 +8,19 @@ from .views import (
     PasswordResetView, PasswordChangeView,
     AccountDeletionEligibilityView, AccountDeleteView,
     ProfilePhotoUploadView,
-    RequestOTPView, VerifyOTPView, AdminMeView,
+    AdminMeView, SignupStartView, SignupVerifyView, AdminLoginVerifyView, PasswordResetConfirmView,
 )
 
 urlpatterns = [
-    path('request-otp/', RequestOTPView.as_view(), name='auth_request_otp'),
-    path('verify-otp/', VerifyOTPView.as_view(), name='auth_verify_otp'),
-    # Native Django-JWT refresh (simplejwt). The legacy token/refresh/ below is
-    # still Supabase-backed and kept for parity during the cutover.
+    # Sign-up: details + password -> emailed code -> account created.
+    path('signup/', SignupStartView.as_view(), name='auth_signup'),
+    path('signup/verify/', SignupVerifyView.as_view(), name='auth_signup_verify'),
+    # Admin sign-in: password, then emailed code (session lasts ADMIN_SESSION_DAYS).
+    path('admin-login/verify/', AdminLoginVerifyView.as_view(), name='auth_admin_login_verify'),
+    # Forgot password: emailed code + new password.
+    path('password/reset/confirm/', PasswordResetConfirmView.as_view(), name='auth_password_reset_confirm'),
+    # Native Django-JWT refresh (simplejwt, capped for admin sessions). The legacy
+    # token/refresh/ below also rotates Django JWTs (older app builds call it).
     path('jwt/refresh/', JWTTokenRefreshView.as_view(), name='jwt_refresh'),
     path('jwt/blacklist/', JWTTokenBlacklistView.as_view(), name='jwt_blacklist'),
     path('admin-me/', AdminMeView.as_view(), name='auth_admin_me'),
