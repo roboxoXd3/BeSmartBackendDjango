@@ -177,6 +177,13 @@ def _account_exists(email):
     return otp_service.legacy_password_hash(email) is not None
 
 
+def _user_body(user, **extra):
+    """`user` object of sign-in responses (apps show full_name right away)."""
+    from .models import Profile
+    full_name = Profile.objects.filter(id=user).values_list("full_name", flat=True).first()
+    return {"id": str(user.id), "email": user.email, "full_name": full_name or "", **extra}
+
+
 def _revoke_all_sessions(user):
     """Blacklist every outstanding refresh token of the user (sign out everywhere)."""
     from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, OutstandingToken
@@ -273,7 +280,7 @@ class SignupVerifyView(APIView):
         logger.info("user_signed_up", user_id=str(user.id))
         return Response({
             "message": "Account created.",
-            "user": {"id": str(user.id), "email": user.email},
+            "user": _user_body(user),
             **otp_service.issue_tokens(user),
         }, status=status.HTTP_201_CREATED)
 
@@ -341,7 +348,7 @@ class RegisterView(APIView):
         logger.info("user_registered_legacy", user_id=str(user.id))
         return Response({
             "message": "Registration successful. You can now sign in.",
-            "user": {"id": str(user.id), "email": user.email},
+            "user": _user_body(user),
             "email_confirmation_required": False,
             **otp_service.issue_tokens(user),
         }, status=status.HTTP_201_CREATED)
@@ -371,7 +378,7 @@ class LoginView(APIView):
         logger.info("user_login_success", user_id=str(user.id))
         return Response({
             "message": "Login successful.",
-            "user": {"id": str(user.id), "email": user.email},
+            "user": _user_body(user),
             **otp_service.issue_tokens(user),
         }, status=status.HTTP_200_OK)
 
@@ -402,7 +409,7 @@ class VendorLoginView(APIView):
         logger.info("vendor_login_success", user_id=str(user.id), vendor_id=str(vendor.id))
         return Response({
             "message": "Vendor login successful.",
-            "user": {"id": str(user.id), "email": user.email, "vendor_id": str(vendor.id), "vendor_status": vendor.status},
+            "user": _user_body(user, vendor_id=str(vendor.id), vendor_status=vendor.status),
             **otp_service.issue_tokens(user),
         }, status=status.HTTP_200_OK)
 

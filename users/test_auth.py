@@ -130,6 +130,7 @@ class SignupTests(AuthTestBase):
         r = self.client.post(reverse("auth_signup_verify"), {"email": "new@example.com", "code": self.code()}, format="json")
         self.assertEqual(r.status_code, 201, r.content)
         self.assertIn("access_token", r.json())
+        self.assertEqual(r.json()["user"]["full_name"], "New Person")
         u = User.objects.get(email="new@example.com")
         self.assertTrue(u.check_password(PW))
         self.assertEqual(u.profile.full_name, "New Person")
