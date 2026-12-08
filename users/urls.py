@@ -4,9 +4,12 @@ from .views import (
     PasswordResetView, PasswordChangeView,
     AccountDeletionEligibilityView, AccountDeleteView,
     ProfilePhotoUploadView,
+    RequestOTPView, VerifyOTPView,
 )
 
 urlpatterns = [
+    path('request-otp/', RequestOTPView.as_view(), name='auth_request_otp'),
+    path('verify-otp/', VerifyOTPView.as_view(), name='auth_verify_otp'),
     path('register/', RegisterView.as_view(), name='auth_register'),
     path('login/', LoginView.as_view(), name='auth_login'),
     path('vendor-login/', VendorLoginView.as_view(), name='auth_vendor_login'),

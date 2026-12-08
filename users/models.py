@@ -16,6 +16,30 @@ class User(AbstractUser):
     def __str__(self):
         return self.email
 
+class EmailOTP(models.Model):
+    """A one-time email login code. Only the salted hash is stored."""
+    PURPOSE_CHOICES = (('login', 'login'), ('signup', 'signup'))
+
+    id = models.BigAutoField(primary_key=True)
+    email = models.EmailField(db_index=True)
+    code_hash = models.CharField(max_length=128)
+    purpose = models.CharField(max_length=20, choices=PURPOSE_CHOICES, default='login')
+    attempts = models.PositiveSmallIntegerField(default=0)
+    consumed = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        db_table = 'email_otp'
+        indexes = [
+            models.Index(fields=['email', 'consumed']),
+            models.Index(fields=['created_at']),
+        ]
+
+    def __str__(self):
+        return f"OTP({self.email}, {self.purpose}, consumed={self.consumed})"
+
+
 class Profile(models.Model):
     id = models.OneToOneField(User, on_delete=models.CASCADE, primary_key=True, related_name='profile', db_column='id')
     full_name = models.TextField(null=True, blank=True)

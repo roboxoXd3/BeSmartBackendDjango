@@ -82,6 +82,26 @@ class AdminLoginResponseSerializer(AuthTokensSerializer):
     message = serializers.CharField()
     user = AdminLoginUserSerializer()
 
+class RequestOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField(help_text="Email to send a one-time login code to.")
+    purpose = serializers.ChoiceField(
+        choices=["login", "signup"], required=False, default="login",
+        help_text="`login` for existing users, `signup` for new. Both issue a code; the account is created on first successful verify.",
+    )
+
+class VerifyOTPSerializer(serializers.Serializer):
+    email = serializers.EmailField(help_text="Same email the code was sent to.")
+    code = serializers.CharField(min_length=4, max_length=8, help_text="The numeric code from the email.")
+
+class OTPRequestResponseSerializer(serializers.Serializer):
+    message = serializers.CharField()
+
+class OTPVerifyResponseSerializer(AuthTokensSerializer):
+    access = serializers.CharField(help_text="Alias of access_token (kept for older clients).")
+    refresh = serializers.CharField(help_text="Alias of refresh_token (kept for older clients).")
+    message = serializers.CharField()
+    user = LoginUserSerializer()
+
 class AuthErrorSerializer(serializers.Serializer):
     error = serializers.CharField()
 

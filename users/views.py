@@ -8,9 +8,12 @@ from .serializers import (
     AccountDeleteSerializer, ProfilePhotoUploadSerializer, TokenRefreshSerializer,
     TokenRefreshResponseSerializer, LoginResponseSerializer, VendorLoginResponseSerializer,
     AdminLoginResponseSerializer, AuthErrorSerializer,
+    RequestOTPSerializer, VerifyOTPSerializer,
+    OTPRequestResponseSerializer, OTPVerifyResponseSerializer,
 )
 from .authentication import sync_supabase_user
 from .supabase_gateway import SupabaseAuthError, call_supabase
+from . import otp as otp_service
 from django.db import IntegrityError, transaction
 from drf_spectacular.utils import extend_schema, inline_serializer, OpenApiResponse
 from django.conf import settings
@@ -136,6 +139,82 @@ LOGIN_ERROR_RESPONSES = {
     409: _error("The Supabase user conflicts with an existing Django user record (same email, different id)."),
     **UPSTREAM_ERROR_RESPONSES,
 }
+
+
+class RequestOTPView(APIView):
+    """Send a one-time login code to an email (Django-native, Resend-delivered)."""
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    @extend_schema(
+        request=RequestOTPSerializer,
+        responses={
+            200: OpenApiResponse(response=OTPRequestResponseSerializer, description="A code was sent (response is identical whether or not the account exists)."),
+            400: _field_errors("RequestOTPValidationError", ["email"], "Invalid email."),
+            429: _error("Too many code requests for this email. Wait and retry."),
+            502: _error("The code could not be emailed (mailer error). Retry shortly."),
+        },
+        summary="Request an email OTP login code",
+    )
+    def post(self, request):
+        ser = RequestOTPSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        email = ser.validated_data["email"]
+        purpose = ser.validated_data.get("purpose", "login")
+
+        allowed, msg = otp_service.can_request(email)
+        if not allowed:
+            return Response({"error": msg}, status=status.HTTP_429_TOO_MANY_REQUESTS)
+        try:
+            otp_service.generate_and_send(email, purpose=purpose)
+        except Exception as exc:  # mailer/SMTP failure
+            logger.error("otp_request_send_failed", email=email, error=str(exc))
+            return Response(
+                {"error": "We couldn't send the code right now. Please try again shortly."},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        # Never reveal whether the account exists.
+        return Response(
+            {"message": "If this email can be used, a verification code has been sent."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class VerifyOTPView(APIView):
+    """Verify an email OTP code and return a Django-signed JWT access/refresh pair."""
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+
+    @extend_schema(
+        request=VerifyOTPSerializer,
+        responses={
+            200: OpenApiResponse(response=OTPVerifyResponseSerializer, description="Verified. Use `access_token` as `Authorization: Bearer <token>`; refresh at /api/auth/token/refresh/."),
+            400: _field_errors("VerifyOTPValidationError", ["email", "code"], "Missing/invalid email or code."),
+            401: _error("The code is wrong, expired, or already used."),
+            403: _error("The account is disabled."),
+        },
+        summary="Verify an email OTP and log in",
+    )
+    def post(self, request):
+        ser = VerifyOTPSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        email = ser.validated_data["email"]
+        code = ser.validated_data["code"]
+
+        ok, msg = otp_service.verify(email, code)
+        if not ok:
+            return Response({"error": msg}, status=status.HTTP_401_UNAUTHORIZED)
+
+        user = otp_service.get_or_create_user(email)
+        if not user.is_active:
+            return Response({"error": "This account has been disabled."}, status=status.HTTP_403_FORBIDDEN)
+
+        tokens = otp_service.issue_tokens(user)
+        logger.info("otp_login_success", user_id=str(user.id))
+        return Response(
+            {**tokens, "message": "Logged in.", "user": {"id": str(user.id), "email": user.email}},
+            status=status.HTTP_200_OK,
+        )
 
 
 class RegisterView(APIView):
