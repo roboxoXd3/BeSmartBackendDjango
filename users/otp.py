@@ -156,6 +156,47 @@ def admin_profile(admin) -> dict:
     }
 
 
+def looks_like_django_jwt(token: str) -> bool:
+    """Django simplejwt tokens are JWTs; Supabase refresh tokens are opaque strings."""
+    return isinstance(token, str) and token.count(".") == 2
+
+
+def refresh_django_tokens(refresh_str: str):
+    """
+    Rotate a Django refresh token and return (body, status). Used by the legacy
+    /token/refresh/ endpoint so mobile builds that call it keep working with
+    OTP-issued tokens. Response keys match the app's access_token/refresh_token shape.
+    """
+    from rest_framework.exceptions import ValidationError
+    from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
+    from rest_framework_simplejwt.serializers import TokenRefreshSerializer as JWTRefreshSerializer
+    from rest_framework_simplejwt.tokens import AccessToken
+
+    ser = JWTRefreshSerializer(data={"refresh": refresh_str})
+    try:
+        ser.is_valid(raise_exception=True)
+    except (InvalidToken, TokenError, ValidationError):
+        return {"error": "Session expired. Please log in again."}, 401
+
+    access_str = ser.validated_data["access"]
+    new_refresh = ser.validated_data.get("refresh", refresh_str)
+    access = AccessToken(access_str)
+    user_id = access.get("user_id")
+    if not User.objects.filter(id=user_id, is_active=True).exists():
+        return {"error": "This account has been disabled."}, 403
+
+    now = timezone.now()
+    return {
+        "access_token": access_str,
+        "refresh_token": new_refresh,
+        "token_type": "bearer",
+        "expires_in": int(access.lifetime.total_seconds()),
+        "expires_at": int((now + access.lifetime).timestamp()),
+        "access": access_str,
+        "refresh": new_refresh,
+    }, 200
+
+
 def issue_tokens(user) -> dict:
     """Mint a Django simplejwt access+refresh pair in the app's standard shape."""
     refresh = RefreshToken.for_user(user)

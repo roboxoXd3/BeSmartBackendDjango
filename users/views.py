@@ -493,6 +493,12 @@ class TokenRefreshView(APIView):
         if not refresh_token:
             return Response({"error": "refresh_token is required."}, status=status.HTTP_400_BAD_REQUEST)
 
+        # OTP-issued Django JWTs are refreshed natively; Supabase refresh tokens
+        # (opaque strings from older app builds) still go to Supabase.
+        if otp_service.looks_like_django_jwt(refresh_token):
+            body, code = otp_service.refresh_django_tokens(refresh_token)
+            return Response(body, status=code)
+
         auth_response = call_supabase(
             "token_refresh", lambda supabase: supabase.auth.refresh_session(refresh_token)
         )
@@ -697,7 +703,7 @@ class AccountDeletionEligibilityView(APIView):
 
 
 class AccountDeleteView(APIView):
-    """POST /api/users/account/delete/ — requires password"""
+    """POST /api/users/account/delete/ — requires an email OTP `code` (or legacy password)"""
     permission_classes = (permissions.IsAuthenticated,)
     serializer_class = AccountDeleteSerializer
 
@@ -734,10 +740,13 @@ class AccountDeleteView(APIView):
     )
     def post(self, request):
         from vendors.models import Vendor
+        # Confirmation: an email OTP `code` (passwordless accounts) or, during the
+        # Supabase transition, the legacy `password`.
+        code = (request.data.get('code') or '').strip()
         password = request.data.get('password', '')
-        logger.info("account_deletion_started")
-        if not password:
-            return Response({"success": False, "error": "invalid_password", "message": "Password is required."}, status=status.HTTP_400_BAD_REQUEST)
+        logger.info("account_deletion_started", method="otp" if code else "password")
+        if not code and not password:
+            return Response({"success": False, "error": "invalid_code", "message": "A verification code is required."}, status=status.HTTP_400_BAD_REQUEST)
 
         vendor = Vendor.objects.filter(user=request.user, status='approved').first()
         if vendor:
@@ -745,21 +754,34 @@ class AccountDeleteView(APIView):
             return Response({"success": False, "error": "vendor_active", "message": "Cannot delete account with active vendor."}, status=status.HTTP_400_BAD_REQUEST)
 
         user = request.user
-        if not verify_password("account_delete_verify", user, password):
+        if code:
+            ok, msg = otp_service.verify(user.email, code)
+            if not ok:
+                return Response({"success": False, "error": "invalid_code", "message": msg}, status=status.HTTP_400_BAD_REQUEST)
+        elif not verify_password("account_delete_verify", user, password):
             return Response({"success": False, "error": "invalid_password", "message": "Invalid password."}, status=status.HTTP_400_BAD_REQUEST)
 
         original_email = user.email
         deleted_email = f"deleted_{user.id}@deleted.local"
-        # Supabase first: if it fails nothing has changed and the user can retry.
-        # The ban blocks sign-in and refresh; renaming the email frees it for re-registration.
-        call_supabase(
-            "account_delete",
-            lambda supabase: supabase.auth.admin.update_user_by_id(
-                str(user.id), {"email": deleted_email, "email_confirm": True, "ban_duration": "876000h"}
-            ),
-            admin=True,
-            client_error_status=400,
-        )
+        # Legacy Supabase user (if any): ban + release the email first. On the
+        # password path a failure aborts (old behaviour). On the OTP path the
+        # account may never have existed in Supabase, or Supabase may be gone
+        # after the cutover — the Django deactivation below is authoritative.
+        supabase_banned = False
+        try:
+            call_supabase(
+                "account_delete",
+                lambda supabase: supabase.auth.admin.update_user_by_id(
+                    str(user.id), {"email": deleted_email, "email_confirm": True, "ban_duration": "876000h"}
+                ),
+                admin=True,
+                client_error_status=400,
+            )
+            supabase_banned = True
+        except SupabaseAuthError as e:
+            if not code:
+                raise
+            logger.warning("account_delete_supabase_skipped", user_id=str(user.id), error=str(e))
 
         try:
             with transaction.atomic():
@@ -772,17 +794,18 @@ class AccountDeleteView(APIView):
             logger.info("account_deleted", user_id=str(user.id))
         except Exception as e:
             logger.error("account_delete_django_failed", user_id=str(user.id), error=str(e))
-            # Undo the Supabase side so the user can log in and retry.
-            try:
-                call_supabase(
-                    "account_delete_revert",
-                    lambda supabase: supabase.auth.admin.update_user_by_id(
-                        str(user.id), {"email": original_email, "email_confirm": True, "ban_duration": "none"}
-                    ),
-                    admin=True,
-                )
-            except SupabaseAuthError:
-                logger.error("account_delete_revert_failed", user_id=str(user.id))
+            # Undo the Supabase side (if we changed it) so the user can log in and retry.
+            if supabase_banned:
+                try:
+                    call_supabase(
+                        "account_delete_revert",
+                        lambda supabase: supabase.auth.admin.update_user_by_id(
+                            str(user.id), {"email": original_email, "email_confirm": True, "ban_duration": "none"}
+                        ),
+                        admin=True,
+                    )
+                except SupabaseAuthError:
+                    logger.error("account_delete_revert_failed", user_id=str(user.id))
             return Response({"success": False, "error": "deletion_failed", "message": "Account deletion failed. Please contact support."}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         return Response({"success": True, "message": "Your account has been successfully deleted."})
 

@@ -125,7 +125,8 @@ class PasswordChangeSerializer(serializers.Serializer):
     current_password = serializers.CharField(write_only=True, required=False, help_text="Optional. When sent, it is verified before the password is changed. Omit it in the reset-password flow, where the user doesn't know it.")
 
 class AccountDeleteSerializer(serializers.Serializer):
-    password = serializers.CharField(write_only=True, help_text="The user's current password, to confirm the deletion.")
+    code = serializers.CharField(required=False, help_text="Email OTP code (request one via /request-otp/ first). Preferred.")
+    password = serializers.CharField(write_only=True, required=False, help_text="Legacy: the user's Supabase password (only during the migration).")
 
 class ProfilePhotoUploadSerializer(serializers.Serializer):
     file = serializers.ImageField(help_text="The profile photo image file to upload.")
