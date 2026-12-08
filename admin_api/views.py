@@ -98,10 +98,12 @@ class AdminUserViewSet(viewsets.ModelViewSet):
 
 class AdminSessionViewSet(viewsets.ModelViewSet):
     """
-    Internal API for the Next.js admin BFF to manage admin sessions.
+    Legacy internal API for admin_sessions (pre-OTP auth). Was AllowAny, which
+    exposed every session_token and the Supabase tokens stashed in device_info
+    to unauthenticated callers. No frontend uses it; restricted to staff.
     Lookup field is session_token.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [IsAdminUser]
     queryset = AdminSession.objects.all()
     serializer_class = AdminSessionSerializer
     lookup_field = 'session_token'

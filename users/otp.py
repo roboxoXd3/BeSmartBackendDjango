@@ -152,6 +152,7 @@ def admin_profile(admin) -> dict:
         "profile_image_url": admin.profile_image_url,
         "last_login_at": admin.last_login_at.isoformat() if admin.last_login_at else None,
         "created_at": admin.created_at.isoformat() if admin.created_at else None,
+        "updated_at": admin.updated_at.isoformat() if admin.updated_at else None,
     }
 
 

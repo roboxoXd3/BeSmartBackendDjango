@@ -1229,10 +1229,12 @@ class VendorProductQAViewSet(viewsets.ReadOnlyModelViewSet):
 
 class VendorSessionViewSet(viewsets.ModelViewSet):
     """
-    Internal API for the Next.js vendor BFF to manage vendor sessions.
+    Legacy internal API for vendor_sessions (pre-OTP auth). Was AllowAny, which
+    exposed every session_token and the Supabase tokens stashed in device_info
+    to unauthenticated callers. No frontend uses it; restricted to staff.
     Lookup field is session_token.
     """
-    permission_classes = [permissions.AllowAny]
+    permission_classes = [permissions.IsAdminUser]
     queryset = VendorSessions.objects.all()
     serializer_class = VendorSessionSerializer
     lookup_field = 'session_token'
