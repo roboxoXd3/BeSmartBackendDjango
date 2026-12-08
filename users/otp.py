@@ -97,16 +97,44 @@ def verify(email: str, code: str):
     return False, "Invalid or expired code."
 
 
+def legacy_auth_user(email: str):
+    """
+    (id, created_at) of the pre-migration Supabase account for this email, read
+    from the auth.users table that is copied along with the data. Historical rows
+    (orders, carts, wishlist, addresses, profiles, loyalty) are keyed by that id,
+    so a returning customer must keep it. None if the table/row doesn't exist.
+    """
+    from django.db import DatabaseError, connection, transaction
+
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cur:
+                cur.execute(
+                    "SELECT id, created_at FROM auth.users WHERE lower(email) = lower(%s) "
+                    "ORDER BY created_at LIMIT 1",
+                    [_norm(email)],
+                )
+                return cur.fetchone()
+    except DatabaseError:
+        return None
+
+
 def get_or_create_user(email: str):
     """Resolve the Django user for an email, creating a passwordless one if new."""
     email = _norm(email)
     user = User.objects.filter(email__iexact=email).order_by("date_joined").first()
     if user is None:
-        user = User.objects.create(email=email, username=email)
+        legacy = legacy_auth_user(email)
+        kwargs = {"email": email, "username": email}
+        if legacy and not User.objects.filter(id=legacy[0]).exists():
+            kwargs["id"] = legacy[0]
+            if legacy[1]:
+                kwargs["date_joined"] = legacy[1]
+        user = User.objects.create(**kwargs)
         user.set_unusable_password()
         user.save(update_fields=["password"])
         Profile.objects.get_or_create(id=user, defaults={"role": "customer"})
-        logger.info("otp_user_created", email=email, user_id=str(user.id))
+        logger.info("otp_user_created", email=email, user_id=str(user.id), reused_legacy_id="id" in kwargs)
     return user
 
 
