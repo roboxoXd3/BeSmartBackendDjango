@@ -137,6 +137,18 @@ class OTPFlowTests(TestCase):
         self.assertEqual(r.status_code, 200, r.content)
         self.assertEqual(r.json().get("email"), "auth@example.com")
 
+    def test_jwt_refresh_rotates_and_authenticates(self):
+        self.client.post(self.req_url, {"email": "ref@example.com"}, format="json")
+        code = self._code_from_email()
+        tokens = self.client.post(self.ver_url, {"email": "ref@example.com", "code": code}, format="json").json()
+        r = self.client.post(reverse("jwt_refresh"), {"refresh": tokens["refresh_token"]}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        new_access = r.json().get("access")
+        self.assertTrue(new_access)
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {new_access}")
+        self.assertEqual(c.get(reverse("user_profile")).status_code, 200)
+
     def test_email_case_insensitive(self):
         self.client.post(self.req_url, {"email": "Mixed@Example.com"}, format="json")
         code = self._code_from_email()
