@@ -1,11 +1,14 @@
 from django.urls import path
-from rest_framework_simplejwt.views import TokenRefreshView as JWTTokenRefreshView
+from rest_framework_simplejwt.views import (
+    TokenRefreshView as JWTTokenRefreshView,
+    TokenBlacklistView as JWTTokenBlacklistView,
+)
 from .views import (
     RegisterView, LoginView, TokenRefreshView, VendorLoginView, AdminLoginView, UserProfileView, LogoutView,
     PasswordResetView, PasswordChangeView,
     AccountDeletionEligibilityView, AccountDeleteView,
     ProfilePhotoUploadView,
-    RequestOTPView, VerifyOTPView,
+    RequestOTPView, VerifyOTPView, AdminMeView,
 )
 
 urlpatterns = [
@@ -14,6 +17,8 @@ urlpatterns = [
     # Native Django-JWT refresh (simplejwt). The legacy token/refresh/ below is
     # still Supabase-backed and kept for parity during the cutover.
     path('jwt/refresh/', JWTTokenRefreshView.as_view(), name='jwt_refresh'),
+    path('jwt/blacklist/', JWTTokenBlacklistView.as_view(), name='jwt_blacklist'),
+    path('admin-me/', AdminMeView.as_view(), name='auth_admin_me'),
     path('register/', RegisterView.as_view(), name='auth_register'),
     path('login/', LoginView.as_view(), name='auth_login'),
     path('vendor-login/', VendorLoginView.as_view(), name='auth_vendor_login'),

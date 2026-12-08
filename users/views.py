@@ -201,20 +201,55 @@ class VerifyOTPView(APIView):
         email = ser.validated_data["email"]
         code = ser.validated_data["code"]
 
+        role = ser.validated_data.get("role", "customer")
+
         ok, msg = otp_service.verify(email, code)
         if not ok:
             return Response({"error": msg}, status=status.HTTP_401_UNAUTHORIZED)
+
+        # Admin sign-in is gated server-side: no active admin_users row -> no
+        # tokens and no user row created.
+        admin = None
+        if role == "admin":
+            admin = otp_service.find_active_admin(email)
+            if admin is None:
+                logger.warning("otp_admin_denied", email=email)
+                return Response(
+                    {"error": "Access denied. Admin privileges required."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
 
         user = otp_service.get_or_create_user(email)
         if not user.is_active:
             return Response({"error": "This account has been disabled."}, status=status.HTTP_403_FORBIDDEN)
 
+        otp_service.reconcile_staff(user)
+        body = {"message": "Logged in.", "user": {"id": str(user.id), "email": user.email}}
+        if admin is not None:
+            otp_service.link_admin_login(user, admin)
+            body["admin_profile"] = otp_service.admin_profile(admin)
+
         tokens = otp_service.issue_tokens(user)
-        logger.info("otp_login_success", user_id=str(user.id))
-        return Response(
-            {**tokens, "message": "Logged in.", "user": {"id": str(user.id), "email": user.email}},
-            status=status.HTTP_200_OK,
-        )
+        logger.info("otp_login_success", user_id=str(user.id), role=role)
+        return Response({**tokens, **body}, status=status.HTTP_200_OK)
+
+
+class AdminMeView(APIView):
+    """The signed-in user's active admin_users profile (403 if not an active admin)."""
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        responses={200: OpenApiResponse(description="Admin profile."), 403: _error("Not an active admin.")},
+        summary="Current admin profile",
+    )
+    def get(self, request):
+        admin = otp_service.find_active_admin(request.user.email)
+        if admin is None:
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+        return Response({
+            "admin_profile": otp_service.admin_profile(admin),
+            "user": {"id": str(request.user.id), "email": request.user.email},
+        })
 
 
 class RegisterView(APIView):

@@ -149,6 +149,60 @@ class OTPFlowTests(TestCase):
         c.credentials(HTTP_AUTHORIZATION=f"Bearer {new_access}")
         self.assertEqual(c.get(reverse("user_profile")).status_code, 200)
 
+    # ---- admin gating ----
+    def _login(self, email, role="customer"):
+        self.client.post(self.req_url, {"email": email}, format="json")
+        code = self._code_from_email()
+        mail.outbox = []
+        return self.client.post(self.ver_url, {"email": email, "code": code, "role": role}, format="json")
+
+    def test_admin_login_denied_for_non_admin_and_no_user_created(self):
+        r = self._login("notadmin@example.com", role="admin")
+        self.assertEqual(r.status_code, 403)
+        self.assertNotIn("access_token", r.json())
+        self.assertFalse(User.objects.filter(email="notadmin@example.com").exists())
+
+    def test_admin_login_denied_for_inactive_admin(self):
+        from admin_api.models import AdminUser
+        AdminUser.objects.create(email="old@example.com", full_name="Old", role="admin", is_active=False)
+        r = self._login("old@example.com", role="admin")
+        self.assertEqual(r.status_code, 403)
+
+    def test_admin_login_success_sets_staff_and_links_admin(self):
+        from admin_api.models import AdminUser
+        a = AdminUser.objects.create(email="boss@example.com", full_name="Boss", role="super_admin", is_active=True)
+        r = self._login("boss@example.com", role="admin")
+        self.assertEqual(r.status_code, 200, r.content)
+        body = r.json()
+        self.assertEqual(body["admin_profile"]["role"], "super_admin")
+        u = User.objects.get(email="boss@example.com")
+        self.assertTrue(u.is_staff)
+        a.refresh_from_db()
+        self.assertEqual(a.user_id, u.id)
+        self.assertIsNotNone(a.last_login_at)
+        # admin-me works with the issued token
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {body['access_token']}")
+        me = c.get(reverse("auth_admin_me"))
+        self.assertEqual(me.status_code, 200, me.content)
+        self.assertEqual(me.json()["admin_profile"]["email"], "boss@example.com")
+
+    def test_admin_me_forbidden_for_customer(self):
+        token = self._login("cust@example.com").json()["access_token"]
+        c = APIClient()
+        c.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(c.get(reverse("auth_admin_me")).status_code, 403)
+
+    def test_deactivated_admin_loses_staff_on_next_login(self):
+        from admin_api.models import AdminUser
+        a = AdminUser.objects.create(email="demote@example.com", full_name="D", role="admin", is_active=True)
+        self.assertEqual(self._login("demote@example.com", role="admin").status_code, 200)
+        a.is_active = False
+        a.save()
+        EmailOTP.objects.all().delete()  # clear cooldown for the second request
+        self.assertEqual(self._login("demote@example.com").status_code, 200)  # still a valid customer login
+        self.assertFalse(User.objects.get(email="demote@example.com").is_staff)
+
     def test_email_case_insensitive(self):
         self.client.post(self.req_url, {"email": "Mixed@Example.com"}, format="json")
         code = self._code_from_email()

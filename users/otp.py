@@ -110,6 +110,51 @@ def get_or_create_user(email: str):
     return user
 
 
+def find_active_admin(email: str):
+    """The active admin_users row for this email, or None."""
+    from admin_api.models import AdminUser
+    return AdminUser.objects.filter(email__iexact=_norm(email), is_active=True).first()
+
+
+def reconcile_staff(user) -> None:
+    """
+    Mirror admin_users onto Django's is_staff on every OTP login (same rule the
+    old Supabase sync used), so a new/deactivated admin takes effect without a
+    manual flip. Superusers are left alone.
+    """
+    if user.is_superuser:
+        return
+    is_admin = find_active_admin(user.email) is not None
+    if user.is_staff != is_admin:
+        user.is_staff = is_admin
+        user.save(update_fields=["is_staff"])
+
+
+def link_admin_login(user, admin) -> None:
+    """Attach the Django user to its admin_users row (if unlinked) and stamp last login."""
+    fields = ["last_login_at"]
+    if admin.user_id is None:
+        admin.user = user
+        fields.append("user")
+    admin.last_login_at = timezone.now()
+    admin.save(update_fields=fields)
+
+
+def admin_profile(admin) -> dict:
+    return {
+        "id": str(admin.id),
+        "user_id": str(admin.user_id) if admin.user_id else None,
+        "email": admin.email,
+        "full_name": admin.full_name,
+        "role": admin.role,
+        "permissions": admin.permissions,
+        "is_active": admin.is_active,
+        "profile_image_url": admin.profile_image_url,
+        "last_login_at": admin.last_login_at.isoformat() if admin.last_login_at else None,
+        "created_at": admin.created_at.isoformat() if admin.created_at else None,
+    }
+
+
 def issue_tokens(user) -> dict:
     """Mint a Django simplejwt access+refresh pair in the app's standard shape."""
     refresh = RefreshToken.for_user(user)

@@ -92,6 +92,10 @@ class RequestOTPSerializer(serializers.Serializer):
 class VerifyOTPSerializer(serializers.Serializer):
     email = serializers.EmailField(help_text="Same email the code was sent to.")
     code = serializers.CharField(min_length=4, max_length=8, help_text="The numeric code from the email.")
+    role = serializers.ChoiceField(
+        choices=["customer", "vendor", "admin"], required=False, default="customer",
+        help_text="`admin` requires an active admin_users row for this email; otherwise 403 and no tokens are issued.",
+    )
 
 class OTPRequestResponseSerializer(serializers.Serializer):
     message = serializers.CharField()
