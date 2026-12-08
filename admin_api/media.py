@@ -6,6 +6,7 @@ direct Supabase Storage uploads.
 import os
 import uuid
 
+from django.conf import settings
 from django.core.files.storage import default_storage
 from drf_spectacular.utils import OpenApiResponse, extend_schema, inline_serializer
 from rest_framework import permissions, serializers, status, views
@@ -24,6 +25,15 @@ MEDIA_FOLDERS = {
 }
 
 
+def _prefix(folder):
+    """Bucket folder for a logical media folder; honours the BUCKET_* settings
+    used by the named storages (hero_section, admin_profiles)."""
+    return {
+        "hero-section": getattr(settings, "BUCKET_HERO_SECTION", "hero-section"),
+        "admin-profiles": getattr(settings, "BUCKET_ADMIN_PROFILES", "admin-profiles"),
+    }[folder]
+
+
 def _check_file(upload, folder):
     rules = MEDIA_FOLDERS[folder]
     ctype = (getattr(upload, "content_type", "") or "").lower()
@@ -39,7 +49,7 @@ def _check_file(upload, folder):
 def save_media(upload, folder, stem=None):
     """Store `upload` under folder/ and return its public URL."""
     _, ext = os.path.splitext(upload.name or "")
-    name = f"{folder}/{stem or 'file'}-{uuid.uuid4().hex[:12]}{(ext or '').lower()[:10]}"
+    name = f"{_prefix(folder)}/{stem or 'file'}-{uuid.uuid4().hex[:12]}{(ext or '').lower()[:10]}"
     saved = default_storage.save(name, upload)
     return default_storage.url(saved)
 
@@ -56,7 +66,7 @@ def delete_media(url):
     if not url.startswith(base):
         return False
     name = url[len(base):].split("?")[0].lstrip("/")
-    if not any(name.startswith(f"{folder}/") for folder in MEDIA_FOLDERS):
+    if not any(name.startswith(f"{_prefix(folder)}/") for folder in MEDIA_FOLDERS):
         return False
     try:
         if default_storage.exists(name):
