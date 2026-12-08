@@ -285,6 +285,9 @@ DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Be Smart <no-reply@example
 # Email-OTP auth tunables
 OTP_LENGTH = int(os.getenv('OTP_LENGTH', '6'))
 OTP_EXP_MINUTES = int(os.getenv('OTP_EXP_MINUTES', '10'))
+# Customer website; the forgot-password email links to its reset page so people
+# on app builds without a code screen can still reset their password.
+WEBSITE_URL = os.getenv('WEBSITE_URL', 'https://xbesmart.com').rstrip('/')
 
 # Swagger / OpenAPI Settings
 SPECTACULAR_SETTINGS = {

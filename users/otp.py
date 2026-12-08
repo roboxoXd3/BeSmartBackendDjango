@@ -14,6 +14,8 @@ import hashlib
 import hmac
 import secrets
 from datetime import timedelta
+from html import escape
+from urllib.parse import urlencode
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -76,16 +78,28 @@ def generate_and_send(email: str, purpose: str, payload: dict | None = None) -> 
         payload=payload,
         expires_at=timezone.now() + timedelta(minutes=EXP_MINUTES),
     )
+    text = f"Your Be Smart verification code is {code}. It expires in {EXP_MINUTES} minutes."
+    html = (
+        f"<p>Your Be Smart verification code is "
+        f"<b style='font-size:22px;letter-spacing:3px'>{code}</b>.</p>"
+        f"<p>It expires in {EXP_MINUTES} minutes. If you didn't request this, you can ignore this email.</p>"
+    )
+    if purpose == "reset":
+        # Older app builds have no screen to type the code into: offer the website.
+        reset_url = f"{settings.WEBSITE_URL}/auth/reset-password?{urlencode({'email': email})}"
+        text += (
+            f"\n\nEnter the code in the Be Smart app, or reset your password on the website: {reset_url}"
+        )
+        html += (
+            f"<p>Enter the code in the Be Smart app, or "
+            f"<a href=\"{escape(reset_url)}\">reset your password on the website</a>.</p>"
+        )
     send_mail(
         subject=EMAIL_SUBJECTS.get(purpose, "Your Be Smart verification code"),
-        message=f"Your Be Smart verification code is {code}. It expires in {EXP_MINUTES} minutes.",
+        message=text,
         from_email=settings.DEFAULT_FROM_EMAIL,
         recipient_list=[email],
-        html_message=(
-            f"<p>Your Be Smart verification code is "
-            f"<b style='font-size:22px;letter-spacing:3px'>{code}</b>.</p>"
-            f"<p>It expires in {EXP_MINUTES} minutes. If you didn't request this, you can ignore this email.</p>"
-        ),
+        html_message=html,
         fail_silently=False,
     )
 

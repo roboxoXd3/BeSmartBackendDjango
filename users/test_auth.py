@@ -356,6 +356,22 @@ class LegacySupabasePasswordTests(AuthTestBase):
         self.assertEqual(User.objects.get(email="lost@example.com").id, uid)
         self.assertEqual(self.login("lost@example.com", "Recovered-Pass-1").status_code, 200)
 
+    @override_settings(WEBSITE_URL="https://shop.example")
+    def test_reset_email_links_to_website(self):
+        # Old app builds can't take a code, so the email offers the website page.
+        make_user("old.app@example.com")
+        mail.outbox = []
+        self.client.post(reverse("auth_password_reset"), {"email": "old.app@example.com"}, format="json")
+        msg = mail.outbox[-1]
+        link = "https://shop.example/auth/reset-password?email=old.app%40example.com"
+        self.assertIn(link, msg.body)
+        self.assertIn(link, msg.alternatives[0][0])
+        # Other purposes carry no link.
+        mail.outbox = []
+        self.client.post(reverse("auth_signup"), {"email": "new@example.com", "password": "Signup-Pass-123",
+                                                  "full_name": "N"}, format="json")
+        self.assertNotIn("reset-password", mail.outbox[-1].body)
+
 
 @patch("users.views.call_supabase", side_effect=SupabaseAuthError("Supabase not configured", 503))
 class AccountDeleteAndLegacyRefreshTests(AuthTestBase):
