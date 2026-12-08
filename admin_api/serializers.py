@@ -130,117 +130,84 @@ class UserAdminCreateUpdateSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError({"email": ["This email belongs to an admin account; only a superuser can assign it."]})
         return attrs
 
+    @staticmethod
+    def _check_password(password, email):
+        from django.contrib.auth.password_validation import validate_password
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        try:
+            validate_password(password, user=User(email=email, username=email))
+        except DjangoValidationError as e:
+            raise serializers.ValidationError({"password": list(e.messages)})
+
     def create(self, validated_data):
+        """
+        Create a customer account in Django. With a password the user can sign
+        in right away; without one they set it via "Forgot password".
+        """
         from django.db import transaction
         from users.models import Profile
-        from users.supabase_gateway import call_supabase, SupabaseAuthError
 
         password = validated_data.pop('password', None)
         phone_number = validated_data.pop('phone_number', None)
         role = validated_data.pop('role', 'customer')
-        email = validated_data['email']
+        email = validated_data['email'].strip().lower()
+        validated_data['email'] = email
         full_name = f"{validated_data.get('first_name', '')} {validated_data.get('last_name', '')}".strip()
-
-        attributes = {
-            "email": email,
-            "email_confirm": True,
-            # The on_auth_user_created trigger copies full_name and role into profiles.
-            "user_metadata": {"full_name": full_name, "phone_number": phone_number or "", "role": role},
-        }
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError({"email": ["A user with this email already exists."]})
         if password:
-            attributes["password"] = password
-        supabase_user = call_supabase(
-            "admin_user_create",
-            lambda supabase: supabase.auth.admin.create_user(attributes),
-            admin=True,
-            client_error_status=400,
-        ).user
+            self._check_password(password, email)
 
-        try:
-            with transaction.atomic():
-                validated_data.setdefault('username', email)
-                user = User(id=supabase_user.id, **validated_data)
+        with transaction.atomic():
+            validated_data.setdefault('username', email)
+            user = User(**validated_data)
+            if password:
+                user.set_password(password)
+            else:
                 user.set_unusable_password()
-                user.save()
-                Profile.objects.update_or_create(id=user, defaults={
-                    'phone_number': phone_number,
-                    'role': role,
-                    'full_name': full_name,
-                })
-        except Exception:
-            # Don't leave a Supabase login (or the profile row its trigger inserted) behind.
-            try:
-                call_supabase("admin_user_create_rollback", lambda supabase: supabase.auth.admin.delete_user(str(supabase_user.id)), admin=True)
-            except SupabaseAuthError:
-                pass
-            Profile.objects.filter(pk=supabase_user.id).delete()
-            raise
-
+            user.save()
+            Profile.objects.update_or_create(id=user, defaults={
+                'phone_number': phone_number,
+                'role': role,
+                'full_name': full_name,
+            })
         return user
 
     def update(self, instance, validated_data):
         from django.db import transaction
-        from users.supabase_gateway import call_supabase, SupabaseAuthError
+        from users.models import Profile
 
         password = validated_data.pop('password', None)
         phone_number = validated_data.pop('phone_number', None)
         role = validated_data.pop('role', None)
 
-        supabase_changes = {}
-        if password:
-            supabase_changes["password"] = password
-        old_email = instance.email
         new_email = validated_data.get('email')
-        email_changed = bool(new_email) and new_email.lower() != (old_email or '').lower()
-        if email_changed:
-            supabase_changes.update(email=new_email, email_confirm=True)
-            # Keep username == email so a later sign-up with the old email doesn't collide.
-            validated_data['username'] = new_email
-        if supabase_changes:
-            try:
-                call_supabase(
-                    "admin_user_update",
-                    lambda supabase: supabase.auth.admin.update_user_by_id(str(instance.id), supabase_changes),
-                    admin=True,
-                    client_error_status=400,
-                )
-            except SupabaseAuthError as e:
-                if e.supabase_code == "user_not_found":
-                    raise SupabaseAuthError(
-                        "This user only exists in Django and has no Supabase login, so its email/password can't be changed.",
-                        400, e.supabase_code,
-                    )
-                raise
+        if new_email:
+            new_email = new_email.strip().lower()
+            validated_data['email'] = new_email
+            if new_email != (instance.email or '').lower():
+                if User.objects.filter(email__iexact=new_email).exclude(pk=instance.pk).exists():
+                    raise serializers.ValidationError({"email": ["A user with this email already exists."]})
+                # Keep username == email so a later sign-up with the old email doesn't collide.
+                validated_data['username'] = new_email
+        if password:
+            self._check_password(password, new_email or instance.email)
 
-        try:
-            with transaction.atomic():
-                for attr, value in validated_data.items():
-                    setattr(instance, attr, value)
-                instance.save()
+        with transaction.atomic():
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            if password:
+                instance.set_password(password)
+            instance.save()
 
-                # Profile update
-                if phone_number is not None or role is not None:
-                    from users.models import Profile
-                    profile, _ = Profile.objects.get_or_create(id=instance)
-                    if phone_number is not None:
-                        profile.phone_number = phone_number
-                    if role is not None:
-                        profile.role = role
-                    profile.full_name = f"{instance.first_name} {instance.last_name}".strip()
-                    profile.save()
-        except Exception:
-            if email_changed:
-                # Put the Supabase login email back so both sides still agree.
-                try:
-                    call_supabase(
-                        "admin_user_update_revert",
-                        lambda supabase: supabase.auth.admin.update_user_by_id(str(instance.id), {"email": old_email, "email_confirm": True}),
-                        admin=True,
-                    )
-                except SupabaseAuthError:
-                    pass
-            raise
-
+            if phone_number is not None or role is not None:
+                profile, _ = Profile.objects.get_or_create(id=instance)
+                if phone_number is not None:
+                    profile.phone_number = phone_number
+                if role is not None:
+                    profile.role = role
+                profile.full_name = f"{instance.first_name} {instance.last_name}".strip()
+                profile.save()
         return instance
 
 class VendorAdminSerializer(serializers.ModelSerializer):

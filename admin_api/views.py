@@ -127,7 +127,7 @@ class AppSettingsViewSet(viewsets.ModelViewSet):
 from users.serializers import AuthErrorSerializer
 
 _USER_ADMIN_ERRORS = {
-    400: OpenApiResponse(response=OpenApiTypes.OBJECT, description="Validation error, email already registered in Supabase, password too weak, or (update) the user has no Supabase login. Body is `{\"error\": ...}` or field errors."),
+    400: OpenApiResponse(response=OpenApiTypes.OBJECT, description="Validation error: email already registered, or password too weak. Body is `{\"error\": ...}` or field errors."),
     403: OpenApiResponse(response=OpenApiTypes.OBJECT, description="Caller is not an admin, or (update/delete) the target is a superuser, another staff account or the caller themselves and the caller isn't a superuser. Body: `{\"detail\": ...}`."),
     404: OpenApiResponse(response=OpenApiTypes.OBJECT, description="User not found."),
     429: OpenApiResponse(response=AuthErrorSerializer, description="Supabase Auth rate limit reached."),
@@ -179,22 +179,10 @@ class UserAdminViewSet(viewsets.ModelViewSet):
         return UserManagementSerializer
 
     def perform_destroy(self, instance):
-        from users.supabase_gateway import call_supabase, SupabaseAuthError
         check_can_manage_user(self.request.user, instance)
         user_id = str(instance.id)
-        # Supabase delete inside the transaction: if it fails the Django delete rolls back.
         with transaction.atomic():
             instance.delete()
-            try:
-                call_supabase(
-                    "admin_user_delete",
-                    lambda supabase: supabase.auth.admin.delete_user(user_id),
-                    admin=True,
-                    client_error_status=400,
-                )
-            except SupabaseAuthError as e:
-                if e.supabase_code != "user_not_found":
-                    raise
         logger.info("admin_deleted_user", admin_id=str(self.request.user.id), target_user_id=user_id)
 
     @extend_schema(

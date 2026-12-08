@@ -133,3 +133,17 @@ class AccountDeleteSerializer(serializers.Serializer):
 class ProfilePhotoUploadSerializer(serializers.Serializer):
     file = serializers.ImageField(help_text="The profile photo image file to upload.")
 
+
+
+class NotificationSerializer(serializers.Serializer):
+    id = serializers.UUIDField()
+    type = serializers.CharField()
+    title = serializers.CharField()
+    message = serializers.CharField()
+    read = serializers.BooleanField()
+    created_at = serializers.DateTimeField()
+
+
+class NotificationMarkReadSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.UUIDField(), required=False,
+                                help_text="Notifications to mark read. Omit to mark all of them read.")

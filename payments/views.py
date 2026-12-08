@@ -66,18 +66,90 @@ class PaymentMethodSetDefaultView(views.APIView):
         return Response({'success': True, 'message': 'Default payment method updated.'})
 
 
-from .serializers import PaymentSerializer
+from .serializers import PaymentSerializer, ChargeSavedCardSerializer
 from rest_framework import viewsets
+from rest_framework.decorators import action
+from drf_spectacular.utils import OpenApiResponse
 
-class PaymentViewSet(viewsets.ModelViewSet):
+class PaymentViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    The signed-in user's standalone /pay payments (newest first).
+    ?status=success filters by status; ?saved_cards=true returns one row per
+    saved card (the latest successful payment that stored it), which is what
+    "charge my saved card" needs.
+    """
     permission_classes = [permissions.IsAuthenticated]
     serializer_class = PaymentSerializer
 
     def get_queryset(self):
+        from .models import Payment
         if getattr(self, 'swagger_fake_view', False):
-            from .models import Payment
             return Payment.objects.none()
-        return self.request.user.payments.all() # Assuming related_name='payments'
+        qs = Payment.objects.filter(user=self.request.user).order_by('-created_at')
+        status_filter = self.request.query_params.get('status')
+        if status_filter:
+            qs = qs.filter(status=status_filter)
+        return qs
+
+    def list(self, request, *args, **kwargs):
+        if request.query_params.get('saved_cards') in ('1', 'true', 'yes'):
+            seen, rows = set(), []
+            for p in self.get_queryset().filter(status='success').exclude(token__isnull=True).exclude(token=''):
+                if p.token not in seen:
+                    seen.add(p.token)
+                    rows.append(p)
+            return Response(PaymentSerializer(rows, many=True).data)
+        return super().list(request, *args, **kwargs)
+
+    @extend_schema(
+        summary="Charge a saved card again",
+        description=(
+            "Charges the card saved by this (successful) payment for a new amount and records the result as a "
+            "new `recurring` payment. The card token stays on the server."
+        ),
+        request=ChargeSavedCardSerializer,
+        responses={200: OpenApiResponse(description="Charge attempted; see `status`."),
+                   404: OpenApiResponse(description="No saved card on this payment."),
+                   502: OpenApiResponse(description="Payment gateway error.")},
+    )
+    @action(detail=True, methods=['post'], url_path='charge')
+    def charge(self, request, pk=None):
+        import json
+        from .models import Payment
+        ser = ChargeSavedCardSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        source = Payment.objects.filter(pk=pk, user=request.user, status='success').exclude(token__isnull=True).exclude(token='').first()
+        if source is None:
+            return Response({"error": "Saved card not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        amount_kobo = ser.validated_data['amount']
+        currency = ser.validated_data.get('currency') or 'NGN'
+        email = ser.validated_data.get('email') or request.user.email
+        transaction_ref = f"REC_{uuid.uuid4().hex[:16].upper()}"
+        try:
+            squad_response = SquadPaymentService().charge_card_with_token(
+                amount=Decimal(amount_kobo) / Decimal(100), token_id=source.token, transaction_ref=transaction_ref,
+            )
+        except Exception as e:
+            logger.error("saved_card_charge_failed", payment_id=str(source.id), error=str(e))
+            return Response({"error": "Payment gateway error. Please try again."}, status=status.HTTP_502_BAD_GATEWAY)
+
+        data = squad_response.get('data') or {}
+        succeeded = squad_response.get('status') == 200 and (data.get('transaction_status') or data.get('status')) == 'success'
+        payment = Payment.objects.create(
+            user=request.user, user_email=email, amount=amount_kobo, currency=currency,
+            transaction_ref=transaction_ref, status='success' if succeeded else 'pending',
+            payment_type='recurring', token=source.token, gateway_response=json.dumps(squad_response),
+        )
+        logger.info("saved_card_charged", payment_id=str(payment.id), status=payment.status)
+        return Response({
+            "success": True,
+            "transaction_ref": transaction_ref,
+            "status": payment.status,
+            "amount": amount_kobo,
+            "currency": currency,
+            "message": "Recurring payment successful" if succeeded else "Recurring payment initiated",
+        })
 
 class InitiatePaymentView(views.APIView):
     permission_classes = [permissions.IsAuthenticated]
@@ -266,7 +338,20 @@ class PaymentWebhookView(views.APIView):
             logger.info("payment_webhook_received", transaction_ref=transaction_ref)
             PaymentWebhook.objects.create(transaction_ref=transaction_ref or '', webhook_data=request.data)
 
+            # Standalone /pay payments live in the `payments` table, not on an order.
+            standalone = None
             if transaction_ref:
+                import json
+                from .models import Payment
+                standalone = Payment.objects.filter(transaction_ref=transaction_ref).first()
+                if standalone is not None:
+                    standalone.status = 'success'
+                    standalone.gateway_response = json.dumps(request.data)
+                    if token_id:
+                        standalone.token = token_id
+                    standalone.save(update_fields=['status', 'gateway_response', 'token', 'updated_at'])
+
+            if transaction_ref and standalone is None:
                 try:
                     order = Order.objects.get(squad_transaction_ref=transaction_ref)
                     if order.payment_status != 'paid':

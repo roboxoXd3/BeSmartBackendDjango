@@ -3,12 +3,13 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView as JWTTokenRefreshView,
     TokenBlacklistView as JWTTokenBlacklistView,
 )
+from .notifications import NotificationListView, NotificationMarkReadView, NotificationDetailView
 from .views import (
     RegisterView, LoginView, TokenRefreshView, VendorLoginView, AdminLoginView, UserProfileView, LogoutView,
     PasswordResetView, PasswordChangeView,
     AccountDeletionEligibilityView, AccountDeleteView,
     ProfilePhotoUploadView,
-    AdminMeView, SignupStartView, SignupVerifyView, AdminLoginVerifyView, PasswordResetConfirmView,
+    AdminMeView, AdminMePhotoView, SignupStartView, SignupVerifyView, AdminLoginVerifyView, PasswordResetConfirmView,
 )
 
 urlpatterns = [
@@ -24,6 +25,7 @@ urlpatterns = [
     path('jwt/refresh/', JWTTokenRefreshView.as_view(), name='jwt_refresh'),
     path('jwt/blacklist/', JWTTokenBlacklistView.as_view(), name='jwt_blacklist'),
     path('admin-me/', AdminMeView.as_view(), name='auth_admin_me'),
+    path('admin-me/photo/', AdminMePhotoView.as_view(), name='auth_admin_me_photo'),
     path('register/', RegisterView.as_view(), name='auth_register'),
     path('login/', LoginView.as_view(), name='auth_login'),
     path('vendor-login/', VendorLoginView.as_view(), name='auth_vendor_login'),
@@ -32,6 +34,9 @@ urlpatterns = [
     path('token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('password/reset/', PasswordResetView.as_view(), name='auth_password_reset'),
     path('password/change/', PasswordChangeView.as_view(), name='auth_password_change'),
+    path('notifications/', NotificationListView.as_view(), name='notifications'),
+    path('notifications/mark-read/', NotificationMarkReadView.as_view(), name='notifications_mark_read'),
+    path('notifications/<uuid:pk>/', NotificationDetailView.as_view(), name='notification_detail'),
     path('me/', UserProfileView.as_view(), name='user_profile'),
     path('profile/', UserProfileView.as_view(), name='user_profile_alias'),
     path('profile/photo/', ProfilePhotoUploadView.as_view(), name='user_profile_photo_upload'),

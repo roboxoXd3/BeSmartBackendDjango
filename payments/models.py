@@ -23,48 +23,39 @@ class PaymentMethod(models.Model):
         db_table = 'payment_methods'
 
 class Payment(models.Model):
-    """Main payment model to track all payment transactions"""
-    
+    """
+    Standalone card payments made from the website's /pay page (one-time, or
+    "recurring" charges of a saved Squad card token). Mirrors the live
+    `payments` table column for column. Order checkouts do NOT use this table:
+    they live on Order.squad_transaction_ref (see InitiatePaymentView).
+    `amount` is in the smallest currency unit (kobo), as Squad expects.
+    """
+
     PAYMENT_STATUS_CHOICES = [
         ('pending', 'Pending'),
-        ('processing', 'Processing'),
         ('success', 'Success'),
         ('failed', 'Failed'),
-        ('cancelled', 'Cancelled'),
-        ('refunded', 'Refunded'),
     ]
-    
+
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    order_id = models.UUIDField(null=True, blank=True)
     user = models.ForeignKey(User, on_delete=models.DO_NOTHING, related_name='payments', null=True, blank=True)
-    
-    # Amount details
-    amount = models.DecimalField(max_digits=12, decimal_places=2)
-    currency = models.CharField(max_length=10, default='NGN')
-    
-    # Transaction details
-    transaction_ref = models.CharField(max_length=100, null=True, blank=True)
-    provider = models.CharField(max_length=50, default='squad', null=True, blank=True)
-    
-    # Status tracking
-    status = models.CharField(max_length=20, default='pending', choices=PAYMENT_STATUS_CHOICES)
-    
-    # Gateway specific fields
-    payment_method_id = models.UUIDField(null=True, blank=True)
-    provider_response = models.JSONField(null=True, blank=True)
-    checkout_url = models.TextField(null=True, blank=True)
-    
-    # Timestamps
+    user_email = models.TextField(null=True, blank=True)
+    amount = models.IntegerField()
+    currency = models.TextField(default='NGN')
+    transaction_ref = models.TextField(null=True, blank=True)
+    status = models.TextField(default='pending', choices=PAYMENT_STATUS_CHOICES)
+    payment_type = models.TextField(null=True, blank=True)  # one-time | recurring
+    token = models.TextField(null=True, blank=True)  # saved Squad card token
+    gateway_response = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
-    completed_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
-    
+
     class Meta:
         db_table = 'payments'
-    
+
     def __str__(self):
         return f"Payment {self.transaction_ref} - {self.status}"
-    
+
     def mark_as_success(self, gateway_res=None, payment_type=None):
         """Mark payment as successful"""
         self.status = 'success'
@@ -73,7 +64,7 @@ class Payment(models.Model):
         if payment_type:
             self.payment_type = payment_type
         self.save()
-    
+
     def mark_as_failed(self):
         """Mark payment as failed"""
         self.status = 'failed'

@@ -286,21 +286,89 @@ class SignupVerifyView(APIView):
 
 
 class AdminMeView(APIView):
-    """The signed-in user's active admin_users profile (403 if not an active admin)."""
+    """GET: the signed-in admin's admin_users profile. PATCH: update own full_name."""
     permission_classes = [permissions.IsAuthenticated]
+
+    def _admin_or_403(self, request):
+        admin = otp_service.find_active_admin(request.user.email)
+        if admin is None:
+            return None, Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+        return admin, None
+
+    def _body(self, request, admin):
+        return {
+            "admin_profile": otp_service.admin_profile(admin),
+            "user": {"id": str(request.user.id), "email": request.user.email},
+        }
 
     @extend_schema(
         responses={200: OpenApiResponse(description="Admin profile."), 403: _error("Not an active admin.")},
         summary="Current admin profile",
     )
     def get(self, request):
+        admin, err = self._admin_or_403(request)
+        if err:
+            return err
+        return Response(self._body(request, admin))
+
+    @extend_schema(
+        request=inline_serializer("AdminMeUpdate", {"full_name": serializers.CharField(max_length=255)}),
+        responses={200: OpenApiResponse(description="Updated admin profile."), 400: _error("full_name missing."),
+                   403: _error("Not an active admin.")},
+        summary="Update my admin profile",
+    )
+    def patch(self, request):
+        admin, err = self._admin_or_403(request)
+        if err:
+            return err
+        full_name = (request.data.get("full_name") or "").strip()
+        if not full_name:
+            return Response({"error": "Full name is required."}, status=status.HTTP_400_BAD_REQUEST)
+        admin.full_name = full_name[:255]
+        admin.save(update_fields=["full_name", "updated_at"])
+        return Response(self._body(request, admin))
+
+
+class AdminMePhotoView(APIView):
+    """POST multipart `image`: set my admin profile photo. DELETE: remove it."""
+    permission_classes = [permissions.IsAuthenticated]
+    from rest_framework.parsers import MultiPartParser, FormParser
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        request=inline_serializer("AdminMePhotoUpload", {"image": serializers.ImageField()}),
+        responses={200: OpenApiResponse(description="Updated admin profile."), 400: _error("Invalid image."),
+                   403: _error("Not an active admin.")},
+        summary="Upload my admin profile photo",
+    )
+    def post(self, request):
+        from admin_api.media import _check_file, delete_media, save_media
         admin = otp_service.find_active_admin(request.user.email)
         if admin is None:
             return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
-        return Response({
-            "admin_profile": otp_service.admin_profile(admin),
-            "user": {"id": str(request.user.id), "email": request.user.email},
-        })
+        upload = request.FILES.get("image")
+        if not upload:
+            return Response({"error": "No image provided."}, status=status.HTTP_400_BAD_REQUEST)
+        problem = _check_file(upload, "admin-profiles")
+        if problem:
+            return Response({"error": problem}, status=status.HTTP_400_BAD_REQUEST)
+        old_url = admin.profile_image_url
+        admin.profile_image_url = save_media(upload, "admin-profiles", stem=f"admin-{admin.id}")
+        admin.save(update_fields=["profile_image_url", "updated_at"])
+        delete_media(old_url)
+        return Response({"admin_profile": otp_service.admin_profile(admin), "image_url": admin.profile_image_url})
+
+    @extend_schema(responses={200: OpenApiResponse(description="Photo removed.")}, summary="Remove my admin profile photo")
+    def delete(self, request):
+        from admin_api.media import delete_media
+        admin = otp_service.find_active_admin(request.user.email)
+        if admin is None:
+            return Response({"error": "Admin privileges required."}, status=status.HTTP_403_FORBIDDEN)
+        old_url = admin.profile_image_url
+        admin.profile_image_url = None
+        admin.save(update_fields=["profile_image_url", "updated_at"])
+        delete_media(old_url)
+        return Response({"admin_profile": otp_service.admin_profile(admin)})
 
 
 class RegisterView(APIView):

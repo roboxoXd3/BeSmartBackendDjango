@@ -1,3 +1,4 @@
+from .media import AdminMediaView
 from django.urls import path, include
 from rest_framework.routers import DefaultRouter
 from .views import (
@@ -47,6 +48,7 @@ urlpatterns = [
     path('dashboard/stats/', SystemStatsView.as_view(), name='admin-system-stats'),
     path('dashboard/recent-activity/', AdminRecentActivityView.as_view(), name='admin-recent-activity'),
     path('dashboard/revenue-chart/', AdminRevenueChartView.as_view(), name='admin-revenue-chart'),
+    path('media/', AdminMediaView.as_view(), name='admin-media'),
     path('products/<uuid:id>/images/', AdminProductImageUploadView.as_view(), name='admin-product-image-upload'),
     path('categories/<uuid:id>/images/', AdminCategoryImageUploadView.as_view(), name='admin-category-image-upload'),
     path('content/banners/<uuid:id>/images/', AdminBannerImageUploadView.as_view(), name='admin-banner-image-upload'),

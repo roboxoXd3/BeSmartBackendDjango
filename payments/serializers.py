@@ -10,14 +10,25 @@ class PaymentMethodSerializer(serializers.ModelSerializer):
         read_only_fields = ['user', 'created_at']
 
 class PaymentSerializer(serializers.ModelSerializer):
+    """A standalone /pay payment. The card token itself is never returned."""
+    has_saved_card = serializers.SerializerMethodField(help_text="True if this payment saved a card that can be charged again.")
+
     class Meta:
         model = Payment
         fields = [
-            'id', 'transaction_ref', 'amount', 'currency',
-            'status', 'payment_method_id', 'checkout_url',
-            'created_at', 'completed_at'
+            'id', 'transaction_ref', 'user_email', 'amount', 'currency',
+            'status', 'payment_type', 'has_saved_card', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['id', 'transaction_ref', 'checkout_url', 'created_at']
+        read_only_fields = fields
+
+    def get_has_saved_card(self, obj):
+        return bool(obj.token) and obj.status == 'success'
+
+
+class ChargeSavedCardSerializer(serializers.Serializer):
+    amount = serializers.IntegerField(min_value=100, help_text="Amount in kobo (100 = 1 NGN).")
+    currency = serializers.CharField(max_length=10, required=False, default='NGN')
+    email = serializers.EmailField(required=False, help_text="Receipt email; defaults to the account email.")
 
 
 class InitiatePaymentSerializer(serializers.Serializer):
