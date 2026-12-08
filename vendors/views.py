@@ -291,9 +291,21 @@ class VendorRegisterView(generics.CreateAPIView):
     serializer_class = VendorRegisterSerializer
     permission_classes = [permissions.IsAuthenticated]
 
+    def create(self, request, *args, **kwargs):
+        existing = Vendor.objects.filter(user=request.user).first()
+        if existing is not None:
+            return Response(
+                {"error": f"You already have a vendor application with status: {existing.status}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         logger.info("vendor_registration_started")
-        vendor = serializer.save(user=self.request.user)
+        # New applications always start pending/unverified/inactive, whatever the client sends.
+        vendor = serializer.save(
+            user=self.request.user, status='pending', verification_status='unverified', is_active=False,
+        )
         logger.info("vendor_registered", vendor_id=vendor.id)
 
 class VendorProfileView(generics.RetrieveUpdateAPIView):

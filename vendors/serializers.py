@@ -81,9 +81,10 @@ class VendorRegisterSerializer(serializers.ModelSerializer):
     class Meta:
         model = Vendor
         fields = [
-            'business_name', 'business_email', 'business_phone', 
+            'business_name', 'business_email', 'business_phone',
             'business_address', 'business_type', 'business_description',
-            'business_logo'
+            'business_logo', 'business_registration_number', 'tax_id',
+            'payment_method_preference', 'bank_account_info',
         ]
 
 class VendorReviewSerializer(serializers.ModelSerializer):
