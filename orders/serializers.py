@@ -17,6 +17,14 @@ class ShippingAddressSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'user_id', 'created_at']
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        # The website saves addresses without a country, and shipped app builds
+        # parse `country` as a required string: one null fails the whole list.
+        if data.get('country') is None:
+            data['country'] = ''
+        return data
+
 class CartItemSerializer(serializers.ModelSerializer):
     product = ProductListSerializer(read_only=True)
     product_id = serializers.UUIDField(write_only=True)
