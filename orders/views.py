@@ -3,7 +3,7 @@ from rest_framework.response import Response
 from django.shortcuts import get_object_or_404
 from django.db import models, transaction
 from .models import Cart, CartItem, Order, OrderItem, Wishlist, ShippingAddress
-from products.models import Product
+from products.models import Product, URL_VISIBLE_STATUSES
 from .serializers import (
     CartSerializer, CartItemSerializer, 
     OrderSerializer, CreateOrderSerializer,
@@ -282,7 +282,7 @@ class OrderListCreateView(generics.ListCreateAPIView):
             
             # Fetch products in bulk to avoid N+1 queries
             product_ids = [item_data['product_id'] for item_data in direct_items]
-            products_qs = Product.objects.filter(id__in=product_ids, status='active', approval_status='approved')
+            products_qs = Product.objects.filter(id__in=product_ids, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
             product_map = {str(p.id): p for p in products_qs}
             
             for item_data in direct_items:

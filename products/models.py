@@ -5,6 +5,12 @@ import uuid
 
 User = get_user_model()
 
+# Statuses a product page (and an order for it) can be opened with. 'unlisted'
+# products are left out of every list, search and category page, so they can
+# only be reached by their URL, e.g. a test product.
+URL_VISIBLE_STATUSES = ('active', 'unlisted')
+
+
 class Product(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     name = models.TextField()

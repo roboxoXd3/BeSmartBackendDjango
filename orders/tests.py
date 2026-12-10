@@ -29,3 +29,22 @@ class ShippingAddressListTests(TestCase):
         self.assertEqual(res.status_code, 200)
         rows = res.json()["results"]
         self.assertEqual(sorted(r["country"] for r in rows), ["", "Nigeria"])
+
+
+class UnlistedProductOrderTests(TestCase):
+    def test_order_can_be_placed_for_unlisted_product(self):
+        from products.models import Product
+        user = get_user_model().objects.create(email="buyer@example.com", username="buyer@example.com")
+        client = APIClient()
+        client.force_authenticate(user)
+        address = ShippingAddress.objects.create(
+            user=user, name="B", phone="080", address_line1="1 Road",
+            city="Lagos", state="Lagos", zip="100001", country="Nigeria",
+        )
+        product = Product.objects.create(name="Hidden test shoe", price=100, stock_quantity=3, status="unlisted")
+        res = client.post("/api/orders/", {
+            "address_id": str(address.id),
+            "shipping_method": "credit_card",
+            "items": [{"product_id": str(product.id), "quantity": 1}],
+        }, format="json")
+        self.assertEqual(res.status_code, 201, res.content)

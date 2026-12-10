@@ -5,7 +5,7 @@ from rest_framework.parsers import MultiPartParser, FormParser
 from django_filters.rest_framework import DjangoFilterBackend
 from django.shortcuts import get_object_or_404
 from django.db import connection
-from .models import Product, ProductReview, ProductQuestion, MediaUploadJob
+from .models import Product, ProductReview, ProductQuestion, MediaUploadJob, URL_VISIBLE_STATUSES
 from .serializers import ProductListSerializer, ProductDetailSerializer
 from .permissions import IsAdminOrProductVendor
 from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
@@ -79,7 +79,7 @@ class ProductListView(generics.ListAPIView):
 
 class ProductDetailView(generics.RetrieveAPIView):
     permission_classes = [permissions.AllowAny]
-    queryset = Product.objects.filter(status='active', approval_status='approved')
+    queryset = Product.objects.filter(status__in=URL_VISIBLE_STATUSES, approval_status='approved')
     serializer_class = ProductDetailSerializer
     lookup_field = 'id'
 
@@ -165,7 +165,7 @@ class ProductSizeChartView(views.APIView):
 
     @extend_schema(responses={200: {'type': 'object'}, 404: None})
     def get(self, request, id):
-        product = get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT t.id, t.name, t.category_id, t.subcategory, t.measurement_types, 
@@ -198,7 +198,7 @@ class ProductViewTrackView(views.APIView):
         responses={200: inline_serializer(name="ProductViewTrackRes", fields={"success": serializers.BooleanField()})}
     )
     def post(self, request, id):
-        product = get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         user_id = request.user.id if request.user.is_authenticated else None
         logger.info("product_view_tracking_started", product_id=id, user_id=user_id)
         try:
@@ -234,7 +234,7 @@ class ProductReviewsListCreateView(generics.ListCreateAPIView):
         return ProductReview.objects.filter(product_id=self.kwargs['id'], status='published').select_related('user').order_by('-created_at')
 
     def perform_create(self, serializer):
-        product = get_object_or_404(Product, id=self.kwargs['id'], status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=self.kwargs['id'], status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         if ProductReview.objects.filter(product=product, user=self.request.user).exists():
             from rest_framework.exceptions import ValidationError
             raise ValidationError({"detail": "You have already reviewed this product."})
@@ -255,7 +255,7 @@ class ProductReviewsListCreateView(generics.ListCreateAPIView):
         return Response(ProductReviewSerializer(self.created_review).data, status=status.HTTP_201_CREATED)
 
     def get(self, request, *args, **kwargs):
-        product = get_object_or_404(Product, id=self.kwargs['id'], status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=self.kwargs['id'], status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         reviews = ProductReview.objects.filter(product=product, status='published').select_related('user')
 
         # Gap 9: Rating filter
@@ -323,7 +323,7 @@ class CanReviewProductView(views.APIView):
         })}
     )
     def get(self, request, id):
-        product = get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         user = request.user
 
         has_existing_review = ProductReview.objects.filter(product=product, user=user).exists()
@@ -364,7 +364,7 @@ class ProductQAListCreateView(generics.ListCreateAPIView):
         return ProductQuestion.objects.filter(product_id=self.kwargs['id'], status='answered').order_by('-created_at')
 
     def perform_create(self, serializer):
-        product = get_object_or_404(Product, id=self.kwargs['id'], status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=self.kwargs['id'], status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         logger.info("product_qa_started", product_id=product.id)
         d = serializer.validated_data
         self.created_qa = ProductQuestion.objects.create(
@@ -382,7 +382,7 @@ class ProductQAListCreateView(generics.ListCreateAPIView):
     def get(self, request, *args, **kwargs):
         from .serializers import ProductQuestionSerializer
         from django.db.models import Q
-        product = get_object_or_404(Product, id=self.kwargs['id'], status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=self.kwargs['id'], status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         qa = ProductQuestion.objects.filter(product=product, status='answered').select_related('user')
 
         # Gap 11: searchQuestions
@@ -578,7 +578,7 @@ class ProductDeliveryInfoView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, return_window_days, cod_eligible, free_delivery,
@@ -615,7 +615,7 @@ class ProductWarrantyInfoView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, type, duration, description, terms_url,
@@ -647,7 +647,7 @@ class ProductOffersView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, type, code, description, expiry_date,
@@ -672,7 +672,7 @@ class ProductHighlightsView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, label, icon_url, sort_order, created_at
@@ -695,7 +695,7 @@ class FeaturePostersView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, title, subtitle, media_url, aspect_ratio,
@@ -721,7 +721,7 @@ class ProductSpecificationsView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, group_name, spec_name, spec_value, sort_order, created_at
@@ -761,7 +761,7 @@ class ProductRecommendationsView(views.APIView):
         })}
     )
     def get(self, request, id):
-        product = get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        product = get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, similar_products, from_seller_products,
@@ -838,7 +838,7 @@ class ProductReviewsSummaryView(views.APIView):
         })}
     )
     def get(self, request, id):
-        get_object_or_404(Product, id=id, status='active', approval_status='approved')
+        get_object_or_404(Product, id=id, status__in=URL_VISIBLE_STATUSES, approval_status='approved')
         with connection.cursor() as c:
             c.execute("""
                 SELECT id, product_id, with_media, histogram, total_reviews,
